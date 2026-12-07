@@ -366,3 +366,96 @@ fn exact_string_match_on_non_text_is_false() {
     let res = execute(&db, "t=users,f=users.id~1").expect("query should run");
     assert_eq!(res.row_count, 0);
 }
+
+#[test]
+fn schema_lists_tables() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+    let n = execute_to_json(&db, "a=schema", &mut out).expect("schema should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"schema\""));
+    assert!(json.contains("[\"users\",\"table\",2,3,true]"));
+    assert!(json.contains("[\"posts\",\"table\",3,3,true]"));
+    assert!(json.contains("\"row_count\":2"));
+}
+
+#[test]
+fn describe_table_columns() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+    let n = execute_to_json(&db, "t=users,a=describe", &mut out).expect("describe should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"describe\""));
+    assert!(json.contains("[0,\"id\",\"INTEGER\",false,true,true]"));
+    assert!(json.contains("[1,\"name\",\"TEXT\",false,false,false]"));
+    assert!(json.contains("[2,\"role\",\"TEXT\",false,false,false]"));
+    assert!(json.contains("\"row_count\":3"));
+}
+
+#[test]
+fn rels_reports_explicit_fks() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+    let n = execute_to_json(&db, "t=users,a=rels", &mut out).expect("rels should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    // fixture has no explicit FK constraints
+    assert!(json.contains("\"action\":\"rels\""));
+    assert!(json.contains("\"row_count\":0"));
+}
+
+#[test]
+fn select_supports_limit_and_offset() {
+    let db = fixture_db();
+    let mut out = [0u8; 16 * 1024];
+    let n = execute_to_json(&db, "t=users,n=2,o=1", &mut out).expect("paged select should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    let expected = concat!(
+        "{",
+        "\"ok\":true,",
+        "\"table\":\"users\",",
+        "\"action\":\"select\",",
+        "\"columns\":[\"id\",\"name\",\"role\"],",
+        "\"rows\":[",
+        "[2,\"Ben\",\"editor\"],",
+        "[3,\"Cia\",\"editor\"]",
+        "],",
+        "\"row_count\":2",
+        "}"
+    );
+    assert_eq!(json, expected);
+}
+
+#[test]
+fn grail_smoke_when_available() {
+    let path = "/Users/jarad/git/tmp1/grail-livive-net/build/grail.db";
+    let db = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(_) => return, // not accessible in this environment
+    };
+    let mut out = [0u8; 256 * 1024];
+
+    let n = execute_to_json(&db, "a=schema", &mut out).expect("grail schema");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"repo\""));
+    assert!(json.contains("\"commit_event\""));
+
+    let n = execute_to_json(&db, "t=repo,a=describe", &mut out).expect("grail describe repo");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"describe\""));
+    assert!(json.contains("\"name\""));
+
+    let n = execute_to_json(&db, "t=repo,a=select,n=3", &mut out).expect("grail select");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"row_count\":3"));
+
+    let n = execute_to_json(&db, "t=repo,a=rels", &mut out).expect("grail rels");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"commit_event\""));
+    assert!(json.contains("\"repo_id\""));
+
+    let n = execute_to_json(&db, "t=repo+commit_event,n=2", &mut out).expect("grail join");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"row_count\":2"));
+    assert!(json.contains("\"repo.id\""));
+    assert!(json.contains("\"commit_event.repo_id\""));
+}

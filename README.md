@@ -41,17 +41,25 @@ The first milestone is intentionally tiny and concrete. See [`docs/HAPPY_PATH.md
 
 This proves the core path (header -> `sqlite_schema` -> table B-tree scan -> record decode -> JSON result) before adding SQL parsing.
 
-## v0 sprint: default action, join, filters
+## v0.2 sprint: schema introspection, paging, generic FK join
 
-Small, bounded additions on top of v0 (same fixture, same zero-dependency/no_std core):
+Bounded, deterministic additions (zero deps, `no_std`-friendly core, brute force):
 
-- **Default action:** `a=select` is the default. `t=users` behaves the same as `t=users,a=select`.
-- **Simple join:** `t=users+posts` (or `t=users+posts,a=select`) runs one deterministic inner equi-join.
-  - Join key (fixture natural key): `users.id = posts.user_id`.
-  - Execution: brute-force nested-loop scan (left rows in B-tree order, then matching right rows in B-tree order).
-  - Result columns are prefixed to avoid ambiguity: `users.id, users.name, users.role, posts.id, posts.user_id, posts.title`.
-  - `table` in the JSON result is the full spec (`users+posts`).
-- **Filters:** `f=<table>.<column><op><value>` (applied to the possibly joined result rows).
+- **Schema introspection** (deterministic JSON):
+  - `a=schema` — list ordinary tables (`name,type,rootpage,ncols,sql_present`).
+  - `t=<table>,a=describe` — column defs (`cid,name,type,notnull,pk,rowid_alias`, best-effort from CREATE TABLE SQL).
+  - `t=<table>,a=rels` — explicit FK relationships (`from_table,from_col,to_table,to_col,source='fk'`), including incoming refs.
+- **Bounded select/paging**: `n=<limit>`, `o=<offset>` on select (and supported on metadata commands). Default select limit is bounded (`MAX_ROWS`).
+- **Generic FK join**: `t=<left>+<right>` auto-resolves an unambiguous explicit FK relationship from schema; returns explicit error if ambiguous/none. Existing `users+posts` still works.
+- **Bigger bounded caps** for real DBs (tables/cols/sql/cell payload/output) while keeping fixed limits.
+
+See [`docs/SPRINT_V0_SCHEMA_JOIN.md`](docs/SPRINT_V0_SCHEMA_JOIN.md).
+
+## v0.1 sprint: default action, join, filters
+
+- **Default action:** `a=select` is the default (`t=users` == `t=users,a=select`).
+- **Simple join:** `t=users+posts` inner equi-join on `users.id = posts.user_id` (brute-force nested loop, deterministic left-then-right order, prefixed columns).
+- **Filters:** `f=<table>.<column><op><value>` on (possibly joined) rows.
   - `~` exact string match (case-sensitive, TEXT only)
   - `~~` fuzzy string match (ASCII case-insensitive substring, TEXT only)
   - `==` exact value (`NULL==NULL` true; numeric int/real compare; TEXT exact; incompatible => false)
@@ -59,7 +67,7 @@ Small, bounded additions on top of v0 (same fixture, same zero-dependency/no_std
   - `<` / `>` numeric or TEXT ordering (NULL/incompatible => no match)
   - Unknown filter table/column is an explicit error.
 
-See [`docs/SPRINT_V0_JOIN_FILTER.md`](docs/SPRINT_V0_JOIN_FILTER.md) for the operator table, exact commands, and expected JSON.
+See [`docs/SPRINT_V0_JOIN_FILTER.md`](docs/SPRINT_V0_JOIN_FILTER.md) for operator table and examples.
 
 ## Intended MVP scope (after v0)
 
