@@ -1,5 +1,6 @@
 [package]
 name = "lodalite-sql"
+default-run = "lodalite-sql"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"

@@ -59,7 +59,14 @@ Bounded, deterministic additions (zero deps, `no_std`-friendly core, brute force
 - **`a=check` / `a=plan` / `a=validate`**: validate an input operation against the opened DB without scanning data rows; returns a resolved plan (tables, join key/resolution, filter, limit/offset, support).
 - **`a=manual` / `a=abi`**: emit a deterministic DB-specific instruction manual (machine-readable JSON) derived from schema + engine capabilities (supported ops, filter ops, bounds, tables/columns, FKs).
 
-See [`docs/SPRINT_V0_SCHEMA_JOIN.md`](docs/SPRINT_V0_SCHEMA_JOIN.md) and [`docs/SPRINT_V0_BOOTSTRAP_MANUAL.md`](docs/SPRINT_V0_BOOTSTRAP_MANUAL.md).
+## v0.4 sprint: engine self-manual + thin shell
+
+- **Engine self-manual** (`a=hello` / `a=help`, also bare `help`/`hello`/`?`/empty command): the engine introduces itself and explains how to use it (identity, command form, actions, filter ops, phases, bounds, examples). Manual comes from internal engine contract/constants.
+- **Bootstrap-friendly errors**: invalid commands return `phase` + `hint` pointing to `a=hello` / `a=manual` / `a=schema`.
+- **DB manual vs engine manual**: `a=hello` = engine manual; `a=manual` = DB-specific schema/capability ABI for the opened DB.
+- **Thin interactive shell** (std, no deps): `make shell DB=tests/fixtures/happy_v0.db` (or `cargo run --quiet --bin shell -- <db>`). Shows self-intro on start, accepts commands, `help`/`quit`.
+
+See [`docs/SPRINT_V0_BOOTSTRAP_MANUAL.md`](docs/SPRINT_V0_BOOTSTRAP_MANUAL.md) and [`docs/SPRINT_V0_SELF_MANUAL_SHELL.md`](docs/SPRINT_V0_SELF_MANUAL_SHELL.md).
 
 ## v0.1 sprint: default action, join, filters
 

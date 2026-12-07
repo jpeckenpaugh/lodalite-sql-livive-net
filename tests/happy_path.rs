@@ -523,3 +523,41 @@ fn grail_manual_and_check_smoke_when_available() {
     assert!(json.contains("\"left_col\":\"id\""));
     assert!(json.contains("\"right_col\":\"repo_id\""));
 }
+
+#[test]
+fn engine_hello_self_manual() {
+    let db = fixture_db();
+    let mut out = [0u8; 128 * 1024];
+    let n = execute_to_json(&db, "a=hello", &mut out).expect("hello should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"hello\""));
+    assert!(json.contains("\"identity\""));
+    assert!(json.contains("\"protocol\""));
+    assert!(json.contains("\"command_form\""));
+    assert!(json.contains("\"phases\":[\"parse\",\"validate\",\"execute\"]"));
+    assert!(json.contains("\"examples\""));
+    assert!(json.contains("a=manual"));
+}
+
+#[test]
+fn empty_command_returns_engine_manual_bootstrap() {
+    let db = fixture_db();
+    let mut out = [0u8; 128 * 1024];
+    let n = execute_to_json(&db, "", &mut out).expect("empty should bootstrap");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"hello\""));
+    assert!(json.contains("\"lodalite-sql\""));
+
+    let n = execute_to_json(&db, "help", &mut out).expect("help should bootstrap");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"hello\""));
+}
+
+#[test]
+fn unknown_command_is_parse_error_with_hint_in_cli() {
+    // lib returns parse error; CLI/shell adds hint. Here we verify it is a clear parse error.
+    let db = fixture_db();
+    let err = execute(&db, "bogus").unwrap_err();
+    assert_eq!(err, Error::MalformedCommand);
+    assert_eq!(err.phase(), "parse");
+}

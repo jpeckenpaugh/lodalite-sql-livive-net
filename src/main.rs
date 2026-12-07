@@ -40,13 +40,22 @@ fn main() {
             println!("{}", s);
         }
         Err(e) => {
-            // Deterministic, simple error JSON with phase
+            // Deterministic, simple error JSON with phase + bootstrap hint
             eprintln!("error: {}", e);
             let phase = e.phase();
             let msg = escape_json_string(&e.to_string());
+            let hint = if phase == "parse" {
+                "try: a=hello (engine manual), a=manual (db ABI), a=schema, t=<table>,a=describe"
+            } else if phase == "validate" {
+                "try: a=schema, t=<table>,a=describe, t=<table>,a=rels, or a=check to plan"
+            } else {
+                "try: a=check to validate, or a=hello for engine manual"
+            };
             println!(
-                "{{\"ok\":false,\"phase\":\"{}\",\"error\":\"{}\"}}",
-                phase, msg
+                "{{\"ok\":false,\"phase\":\"{}\",\"error\":\"{}\",\"hint\":\"{}\"}}",
+                phase,
+                msg,
+                escape_json_string(hint)
             );
             process::exit(1);
         }

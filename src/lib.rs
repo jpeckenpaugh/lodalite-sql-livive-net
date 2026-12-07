@@ -344,13 +344,13 @@ pub fn parse_command(input: &str) -> Result<Command<'_>, Error> {
         return Err(Error::MalformedCommand);
     }
     match action {
-        "select" | "describe" | "rels" | "schema" | "manual" | "abi" | "check" | "plan" | "validate" => {}
+        "select" | "describe" | "rels" | "schema" | "manual" | "abi" | "check" | "plan" | "validate" | "hello" | "help" => {}
         _ => return Err(Error::UnsupportedAction),
     }
     let table = match table {
         Some(t) if !t.is_empty() => t,
         _ => {
-            if action == "schema" || action == "manual" || action == "abi" {
+            if action == "schema" || action == "manual" || action == "abi" || action == "hello" || action == "help" {
                 "_schema"
             } else {
                 return Err(Error::MalformedCommand);
@@ -2465,6 +2465,105 @@ pub fn render_json(result: &QueryResult<'_>, out: &mut [u8]) -> Result<usize, Er
     Ok(w.len)
 }
 
+fn render_engine_manual_json(out: &mut [u8]) -> Result<usize, Error> {
+    let mut w = JsonWriter::new(out);
+    w.push_byte(b'{')?;
+    w.push_json_string("ok")?; w.push_str(":true,")?;
+    w.push_json_string("action")?; w.push_str(":")?; w.push_json_string("hello")?; w.push_byte(b',')?;
+    w.push_json_string("message")?; w.push_str(":")?;
+    w.push_json_string("lodalite-sql: deterministic read-only SQLite state machine. I can introduce myself and describe how to query this DB.")?;
+    w.push_byte(b',')?;
+
+    w.push_json_string("identity")?; w.push_str(":{")?;
+    w.push_json_string("name")?; w.push_str(":")?; w.push_json_string("lodalite-sql")?; w.push_byte(b',')?;
+    w.push_json_string("version")?; w.push_str(":")?; w.push_json_string("0.3.0-bootstrap")?; w.push_byte(b',')?;
+    w.push_json_string("deterministic")?; w.push_str(":true,")?;
+    w.push_json_string("read_only")?; w.push_str(":true,")?;
+    w.push_json_string("no_std_core")?; w.push_str(":true,")?;
+    w.push_json_string("zero_third_party_deps")?; w.push_str(":true")?;
+    w.push_str("},")?;
+
+    w.push_json_string("protocol")?; w.push_str(":{")?;
+    w.push_json_string("transport")?; w.push_str(":")?; w.push_json_string("text command -> deterministic JSON response")?; w.push_byte(b',')?;
+    w.push_json_string("command_form")?; w.push_str(":")?;
+    w.push_json_string("t=<table|left+right>[,a=<action>][,f=<table>.<col><op><value>][,n=<limit>][,o=<offset>]")?; w.push_byte(b',')?;
+    w.push_json_string("defaults")?; w.push_str(":{")?;
+    w.push_json_string("action")?; w.push_str(":")?; w.push_json_string("select")?; w.push_byte(b',')?;
+    w.push_json_string("limit")?; w.push_str(":")?; w.push_usize(MAX_ROWS)?; w.push_byte(b',')?;
+    w.push_json_string("offset")?; w.push_str(":0")?;
+    w.push_str("},")?;
+    w.push_json_string("notes")?; w.push_str(":[")?;
+    let notes = [
+        "Empty command, 'help', 'hello', or '?' returns this self-manual.",
+        "Use a=manual (or a=abi) for the DB-specific ABI/manual derived from the opened database schema.",
+        "Use a=check (or a=plan/a=validate) to validate/plan an operation against the DB without scanning rows.",
+        "Errors include phase: parse | validate | execute.",
+    ];
+    for (i,n) in notes.iter().enumerate() { if i>0 { w.push_byte(b',')?; } w.push_json_string(n)?; }
+    w.push_str("]}," )?;
+
+    w.push_json_string("actions")?; w.push_str(":[")?;
+    let actions = [
+        ("hello/help", "Engine self-manual (this response). Aliases: hello, help, ?, empty command."),
+        ("select", "Select rows. Default action. Supports t=table or t=left+right join, optional f/n/o."),
+        ("schema", "List ordinary tables in opened DB (DB-derived)."),
+        ("describe", "Describe table columns (DB-derived). Requires t=<table>."),
+        ("rels", "List explicit FK relationships for a table (DB-derived). Requires t=<table>."),
+        ("manual/abi", "DB-specific instruction manual/ABI derived from opened DB schema + engine capabilities."),
+        ("check/plan/validate", "Validate/plan an operation against DB schema/capabilities without scanning rows."),
+    ];
+    for (i,(name,desc)) in actions.iter().enumerate() {
+        if i>0 { w.push_byte(b',')?; }
+        w.push_str("{")?; w.push_json_string("action")?; w.push_str(":")?; w.push_json_string(name)?; w.push_byte(b',')?;
+        w.push_json_string("description")?; w.push_str(":")?; w.push_json_string(desc)?; w.push_str("}")?;
+    }
+    w.push_str("],")?;
+
+    w.push_json_string("filter_ops")?; w.push_str(":[")?;
+    let ops = [
+        ("~", "exact string match (case-sensitive, TEXT only)"),
+        ("~~", "ASCII case-insensitive substring match (TEXT only)"),
+        ("==", "exact value equality (NULL==NULL true; numeric cross-compare; TEXT exact)"),
+        ("<>", "not equal (NULL-aware inverse of ==)"),
+        ("<", "less than (numeric or TEXT lexicographic; NULL/incompatible => false)"),
+        (">", "greater than (numeric or TEXT lexicographic; NULL/incompatible => false)"),
+    ];
+    for (i,(op,meaning)) in ops.iter().enumerate() {
+        if i>0 { w.push_byte(b',')?; }
+        w.push_str("{")?; w.push_json_string("op")?; w.push_str(":")?; w.push_json_string(op)?; w.push_byte(b',')?;
+        w.push_json_string("meaning")?; w.push_str(":")?; w.push_json_string(meaning)?; w.push_str("}")?;
+    }
+    w.push_str("],")?;
+
+    w.push_json_string("phases")?; w.push_str(":[")?;
+    for (i,p) in ["parse","validate","execute"].iter().enumerate() { if i>0 { w.push_byte(b',')?; } w.push_json_string(p)?; }
+    w.push_str("],")?;
+
+    w.push_json_string("bounds")?; w.push_str(":{")?;
+    w.push_json_string("max_tables")?; w.push_str(":")?; w.push_usize(MAX_TABLES)?; w.push_byte(b',')?;
+    w.push_json_string("max_columns")?; w.push_str(":")?; w.push_usize(MAX_COLUMNS)?; w.push_byte(b',')?;
+    w.push_json_string("max_rows_buffer")?; w.push_str(":")?; w.push_usize(MAX_ROWS)?; w.push_byte(b',')?;
+    w.push_json_string("max_name_len")?; w.push_str(":")?; w.push_usize(MAX_NAME_LEN)?; w.push_byte(b',')?;
+    w.push_json_string("max_sql_len")?; w.push_str(":")?; w.push_usize(MAX_SQL_LEN)?; w.push_byte(b',')?;
+    w.push_json_string("max_cell_payload")?; w.push_str(":")?; w.push_usize(MAX_CELL_PAYLOAD)?; w.push_byte(b',')?;
+    w.push_json_string("max_json_out")?; w.push_str(":")?; w.push_usize(MAX_JSON_OUT)?;
+    w.push_str("},")?;
+
+    w.push_json_string("examples")?; w.push_str(":[")?;
+    let examples = [
+        "a=hello",
+        "a=manual",
+        "a=schema",
+        "t=users,a=describe",
+        "t=users,a=select,n=3,o=0",
+        "t=users+posts,f=users.name~~ad,n=10",
+        "t=repo+commit_event,n=2,a=check",
+    ];
+    for (i,e) in examples.iter().enumerate() { if i>0 { w.push_byte(b',')?; } w.push_json_string(e)?; }
+    w.push_str("]}")?;
+    Ok(w.len)
+}
+
 fn render_manual_json(db: &[u8], _cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let schema = load_schema(db)?;
     let mut w = JsonWriter::new(out);
@@ -2867,8 +2966,19 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
 
 /// Convenience: execute a command and render deterministic JSON into `out`.
 pub fn execute_to_json<'a>(db: &'a [u8], command: &str, out: &mut [u8]) -> Result<usize, Error> {
-    let cmd = parse_command(command)?;
+    let trimmed = command.trim();
+    if trimmed.is_empty() || trimmed == "help" || trimmed == "hello" || trimmed == "?" || trimmed == "a=hello" || trimmed == "a=help" {
+        return render_engine_manual_json(out);
+    }
+    // friendly bare-word aliases
+    let normalized = match trimmed {
+        "manual" | "abi" => "a=manual",
+        "schema" => "a=schema",
+        _ => command,
+    };
+    let cmd = parse_command(normalized)?;
     match cmd.action {
+        "hello" | "help" => return render_engine_manual_json(out),
         "schema" => return render_schema_json(db, &cmd, out),
         "describe" => return render_describe_json(db, &cmd, out),
         "rels" => return render_rels_json(db, &cmd, out),

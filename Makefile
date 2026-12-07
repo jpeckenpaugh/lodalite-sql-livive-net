@@ -1,4 +1,4 @@
-.PHONY: test test-grail build fmt check
+.PHONY: test test-grail build fmt check shell
 
 test:
 	cargo test
@@ -15,3 +15,7 @@ fmt:
 check:
 	cargo fmt --check
 	cargo test
+
+# Thin interactive shell. Usage: make shell DB=tests/fixtures/happy_v0.db
+shell:
+	cargo run --quiet --bin shell -- $(DB)
