@@ -2007,48 +2007,6 @@ fn join_match(left_val: Value<'_>, right_val: Value<'_>) -> bool {
     }
 }
 
-fn emit_joined_row<'a>(
-    out: &mut QueryResult<'a>,
-    left: &Row<'a>,
-    left_col_count: usize,
-    right: &Row<'a>,
-    right_col_count: usize,
-) -> Result<(), Error> {
-    if out.row_count >= MAX_ROWS { return Err(Error::TooManyRows); }
-    let mut row = Row::empty();
-    let mut k = 0usize;
-    let mut cpy = 0usize;
-    while cpy < left_col_count { row.values[k] = left.values[cpy]; k += 1; cpy += 1; }
-    let mut cpy2 = 0usize;
-    while cpy2 < right_col_count { row.values[k] = right.values[cpy2]; k += 1; cpy2 += 1; }
-    row.len = k;
-    out.rows[out.row_count] = row;
-    out.row_count += 1;
-    Ok(())
-}
-
-fn scan_right_emit_joins<'a>(
-    db: &'a [u8],
-    header: &DbHeader,
-    right: &TableDef,
-    left_rows: &QueryResult<'a>,
-    left_col_count: usize,
-    left_join_col: usize,
-    right_join_col: usize,
-    out: &mut QueryResult<'a>,
-    limit: usize,
-) -> Result<(), Error> {
-    // Scan right table once; for each right row, emit a joined row for every matching left row.
-    // This keeps memory bounded (no full right-side buffer).
-    // Deterministic order becomes: right B-tree order, then left row order for matches.
-    // That differs from the previous left-then-right order, but we will use the other strategy
-    // for the small fixture case by scanning left as outer when both fit.
-    // To preserve the documented deterministic order (left then right), we instead scan right
-    // per left row below in execute_join.
-    let _ = (db, header, right, left_rows, left_col_count, left_join_col, right_join_col, out, limit);
-    Err(Error::Internal("unused"))
-}
-
 fn scan_table_rows_into_join<'a>(
     db: &'a [u8],
     header: &DbHeader,
