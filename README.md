@@ -65,6 +65,7 @@ Bounded, deterministic additions (zero deps, `no_std`-friendly core, brute force
 - **Bootstrap-friendly errors**: invalid commands return `phase` + `hint` pointing to `a=hello` / `a=manual` / `a=schema`.
 - **DB manual vs engine manual**: `a=hello` = engine manual; `a=manual` = DB-specific schema/capability ABI for the opened DB.
 - **Thin interactive shell** (std, no deps): `make shell DB=tests/fixtures/happy_v0.db` (or `cargo run --quiet --bin shell -- <db>`). Shows self-intro on start, accepts commands, `help`/`quit`.
+- **Engine-side prefix shorthand** (docker-style): exact match first, then unique prefix within field namespace. Works for `a=`, table names/join sides (`t=u+p`), and filter table/column segments. Ambiguous prefix => deterministic "input coercion ambiguity" error with candidates; no match => clear error. Canonical resolved names are used in results/plans.
 
 See [`docs/SPRINT_V0_BOOTSTRAP_MANUAL.md`](docs/SPRINT_V0_BOOTSTRAP_MANUAL.md) and [`docs/SPRINT_V0_SELF_MANUAL_SHELL.md`](docs/SPRINT_V0_SELF_MANUAL_SHELL.md).
 

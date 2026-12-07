@@ -51,6 +51,9 @@ pub enum Error {
     SchemaNotLoaded,
     UnknownTable,
     UnknownColumn,
+    AmbiguousTable,
+    AmbiguousColumn,
+    AmbiguousAction,
     UnsupportedAction,
     MalformedCommand,
     MalformedFilter,
@@ -74,9 +77,11 @@ pub enum Error {
 impl Error {
     pub fn phase(&self) -> &'static str {
         match self {
-            Error::MalformedCommand | Error::MalformedFilter | Error::UnsupportedAction => "parse",
+            Error::MalformedCommand | Error::MalformedFilter | Error::UnsupportedAction | Error::AmbiguousAction => "parse",
             Error::UnknownTable
             | Error::UnknownColumn
+            | Error::AmbiguousTable
+            | Error::AmbiguousColumn
             | Error::UnsupportedJoin
             | Error::TooManyTables
             | Error::TooManyColumns
@@ -106,6 +111,9 @@ impl Error {
             Error::SchemaNotLoaded => "sqlite_schema has not been loaded",
             Error::UnknownTable => "unknown table",
             Error::UnknownColumn => "unknown column",
+            Error::AmbiguousTable => "ambiguous table prefix (input coercion ambiguity)",
+            Error::AmbiguousColumn => "ambiguous column prefix (input coercion ambiguity)",
+            Error::AmbiguousAction => "ambiguous action prefix (input coercion ambiguity)",
             Error::UnsupportedAction => "unsupported action (supported: select,schema,describe,rels,manual,check,plan,validate)",
             Error::MalformedCommand => "malformed command (expected t=<table|left+right>[,a=<action>][,f=<table>.<col><op><value>][,n=<limit>][,o=<offset>])",
             Error::MalformedFilter => "malformed filter (expected f=<table>.<column><op><value>, ops: ~ ~~ == <> < >)",
@@ -308,6 +316,32 @@ pub struct Command<'a> {
     pub offset: usize,
 }
 
+fn resolve_action(input: &str) -> Result<&'static str, Error> {
+    const ACTIONS: &[&str] = &[
+        "select","schema","describe","rels","manual","abi","check","plan","validate","hello","help"
+    ];
+    // exact match first
+    let mut i = 0usize;
+    while i < ACTIONS.len() {
+        if ACTIONS[i] == input { return Ok(ACTIONS[i]); }
+        i += 1;
+    }
+    // unique prefix match
+    let mut found: Option<&'static str> = None;
+    let mut count: usize = 0;
+    let mut j = 0usize;
+    while j < ACTIONS.len() {
+        if ACTIONS[j].starts_with(input) {
+            found = Some(ACTIONS[j]);
+            count += 1;
+        }
+        j += 1;
+    }
+    if count == 1 { return Ok(found.unwrap()); }
+    if count > 1 { return Err(Error::AmbiguousAction); }
+    Err(Error::UnsupportedAction)
+}
+
 pub fn parse_command(input: &str) -> Result<Command<'_>, Error> {
     let input = input.trim();
     // Expected: [t=<table>[+<table2>],][a=<action>][,f=<table>.<column><op><value>][,n=<limit>][,o=<offset>]
@@ -339,14 +373,11 @@ pub fn parse_command(input: &str) -> Result<Command<'_>, Error> {
             return Err(Error::MalformedCommand);
         }
     }
-    let action = action.unwrap_or("select");
-    if action.is_empty() {
+    let action_raw = action.unwrap_or("select");
+    if action_raw.is_empty() {
         return Err(Error::MalformedCommand);
     }
-    match action {
-        "select" | "describe" | "rels" | "schema" | "manual" | "abi" | "check" | "plan" | "validate" | "hello" | "help" => {}
-        _ => return Err(Error::UnsupportedAction),
-    }
+    let action = resolve_action(action_raw)?;
     let table = match table {
         Some(t) if !t.is_empty() => t,
         _ => {
@@ -1805,6 +1836,77 @@ fn find_column_index(table: &TableDef, name: &str) -> Option<usize> {
     None
 }
 
+fn resolve_table<'a>(schema: &'a Schema, input: &str) -> Result<&'a TableDef, Error> {
+    // exact match first
+    let mut i = 0usize;
+    while i < schema.table_count {
+        let t = &schema.tables[i];
+        if t.used {
+            if let Ok(name) = t.name_str() {
+                if name == input { return Ok(t); }
+            }
+        }
+        i += 1;
+    }
+    // unique prefix match
+    let mut found: Option<&'a TableDef> = None;
+    let mut count: usize = 0;
+    let mut j = 0usize;
+    while j < schema.table_count {
+        let t = &schema.tables[j];
+        if t.used {
+            if let Ok(name) = t.name_str() {
+                if name.starts_with(input) {
+                    found = Some(t);
+                    count += 1;
+                }
+            }
+        }
+        j += 1;
+    }
+    if count == 1 { return Ok(found.unwrap()); }
+    if count > 1 { return Err(Error::AmbiguousTable); }
+    Err(Error::UnknownTable)
+}
+
+fn resolve_column_index(table: &TableDef, input: &str) -> Result<usize, Error> {
+    // exact match first
+    let mut i = 0usize;
+    while i < table.col_count {
+        if col_name_eq(&table.columns[i], input) { return Ok(i); }
+        i += 1;
+    }
+    // unique prefix match
+    let mut found: Option<usize> = None;
+    let mut count: usize = 0;
+    let mut j = 0usize;
+    while j < table.col_count {
+        if let Ok(name) = table.columns[j].as_str() {
+            if name.starts_with(input) {
+                found = Some(j);
+                count += 1;
+            }
+        }
+        j += 1;
+    }
+    if count == 1 { return Ok(found.unwrap()); }
+    if count > 1 { return Err(Error::AmbiguousColumn); }
+    Err(Error::UnknownColumn)
+}
+
+fn make_join_table_name_buf(left: &str, right: &str, buf: &mut [u8; MAX_NAME_LEN]) -> Result<usize, Error> {
+    let lb = left.as_bytes();
+    let rb = right.as_bytes();
+    let total = lb.len() + 1 + rb.len();
+    if total > MAX_NAME_LEN { return Err(Error::NameTooLong); }
+    let mut i = 0usize;
+    while i < lb.len() { buf[i] = lb[i]; i += 1; }
+    buf[i] = b'+'; i += 1;
+    let mut j = 0usize;
+    while j < rb.len() { buf[i] = rb[j]; i += 1; j += 1; }
+    Ok(total)
+}
+
 fn make_prefixed_column(table_name: &str, col_name: &str) -> Result<Column, Error> {
     let mut c = Column::empty();
     let mut n: usize = 0;
@@ -1932,13 +2034,14 @@ fn find_col_idx_in_result(out: &QueryResult<'_>, name: &str) -> Option<usize> {
 
 fn apply_filter_single<'a>(
     out: QueryResult<'a>,
-    table_name: &str,
+    table: &TableDef,
     filter: &Filter<'_>,
 ) -> Result<QueryResult<'a>, Error> {
-    if filter.table != table_name {
+    let table_name = table.name_str()?;
+    if !(filter.table == table_name || table_name.starts_with(filter.table)) {
         return Err(Error::UnknownTable);
     }
-    let col_idx = find_col_idx_in_result(&out, filter.column).ok_or(Error::UnknownColumn)?;
+    let col_idx = resolve_column_index(table, filter.column)?;
     let mut filtered = QueryResult::empty();
     filtered.table = out.table;
     filtered.table_len = out.table_len;
@@ -2133,8 +2236,10 @@ pub fn execute<'a>(db: &'a [u8], command: &str) -> Result<QueryResult<'a>, Error
         if right_name.is_empty() {
             return Err(Error::MalformedCommand);
         }
-        let left = schema.find(left_name).ok_or(Error::UnknownTable)?;
-        let right = schema.find(right_name).ok_or(Error::UnknownTable)?;
+        let left = resolve_table(&schema, left_name)?;
+        let left_name = left.name_str()?;
+        let right = resolve_table(&schema, right_name)?;
+        let right_name = right.name_str()?;
 
         // resolve join columns: prefer explicit FK, fallback to legacy users+posts
         let (left_join_col, right_join_col) = if left_name == "users" && right_name == "posts" {
@@ -2146,7 +2251,10 @@ pub fn execute<'a>(db: &'a [u8], command: &str) -> Result<QueryResult<'a>, Error
         };
 
         let mut out = QueryResult::empty();
-        out.table_len = copy_name(&mut out.table, cmd.table)?;
+        let mut tname_buf = [0u8; MAX_NAME_LEN];
+        let tname_len = make_join_table_name_buf(left_name, right_name, &mut tname_buf)?;
+        let tname = core::str::from_utf8(&tname_buf[..tname_len]).map_err(|_| Error::InvalidUtf8)?;
+        out.table_len = copy_name(&mut out.table, tname)?;
         out.action_len = copy_action(&mut out.action, cmd.action)?;
 
         // Build prefixed columns: left then right
@@ -2169,15 +2277,40 @@ pub fn execute<'a>(db: &'a [u8], command: &str) -> Result<QueryResult<'a>, Error
         }
         out.col_count = ci;
 
-        // validate filter up front
+        // validate filter up front (resolve table/column prefixes)
         let mut filter_col_idx: Option<usize> = None;
         if let Some(filter) = cmd.filter {
-            if filter.table != left_name && filter.table != right_name {
+            let (ftable, ftable_def) = if left_name == filter.table || left_name.starts_with(filter.table) && (right_name == filter.table || !right_name.starts_with(filter.table)) {
+                // exact left or prefix-only-left
+                if left_name == filter.table || (left_name.starts_with(filter.table) && right_name != filter.table && !right_name.starts_with(filter.table)) {
+                    (left_name, left)
+                } else if right_name == filter.table || right_name.starts_with(filter.table) {
+                    (right_name, right)
+                } else {
+                    return Err(Error::UnknownTable);
+                }
+            } else if right_name == filter.table || right_name.starts_with(filter.table) {
+                (right_name, right)
+            } else {
+                // try to give ambiguous/unknown properly
+                let lmatch = left_name.starts_with(filter.table);
+                let rmatch = right_name.starts_with(filter.table);
+                if lmatch && rmatch { return Err(Error::AmbiguousTable); }
                 return Err(Error::UnknownTable);
+            };
+            // check ambiguity (both prefix match but neither exact)
+            if ftable == left_name {
+                let lmatch = left_name.starts_with(filter.table);
+                let rmatch = right_name.starts_with(filter.table);
+                if lmatch && rmatch && left_name != filter.table && right_name != filter.table {
+                    return Err(Error::AmbiguousTable);
+                }
             }
+            let fcol_idx = resolve_column_index(ftable_def, filter.column)?;
+            let fcol_name = ftable_def.columns[fcol_idx].as_str()?;
             let mut target_name_buf = [0u8; MAX_NAME_LEN];
-            let tbytes = filter.table.as_bytes();
-            let cbytes = filter.column.as_bytes();
+            let tbytes = ftable.as_bytes();
+            let cbytes = fcol_name.as_bytes();
             let total = tbytes.len() + 1 + cbytes.len();
             if total > MAX_NAME_LEN { return Err(Error::NameTooLong); }
             let mut n = 0usize;
@@ -2215,14 +2348,15 @@ pub fn execute<'a>(db: &'a [u8], command: &str) -> Result<QueryResult<'a>, Error
     }
 
     // Single table
-    let table = schema.find(left_name).ok_or(Error::UnknownTable)?;
+    let table = resolve_table(&schema, left_name)?;
+    let _left_name = table.name_str()?;
     if cmd.filter.is_some() {
         // Scan bounded rows then filter then apply offset/limit.
         let scanned = scan_single_table(db, &header, table, 0, MAX_ROWS)?;
         let mut out = scanned;
         out.table_len = copy_name(&mut out.table, table.name_str()?)?;
         out.action_len = copy_action(&mut out.action, cmd.action)?;
-        out = apply_filter_single(out, left_name, &cmd.filter.unwrap())?;
+        out = apply_filter_single(out, table, &cmd.filter.unwrap())?;
         out = apply_offset_limit(out, offset, limit)?;
         return Ok(out);
     }
@@ -2740,7 +2874,7 @@ fn render_schema_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<us
 
 fn render_describe_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let schema = load_schema(db)?;
-    let table = schema.find(cmd.table).ok_or(Error::UnknownTable)?;
+    let table = resolve_table(&schema, cmd.table)?;
     let mut w = JsonWriter::new(out);
     w.push_byte(b'{')?;
     w.push_json_string("ok")?; w.push_byte(b':')?; w.push_str("true")?; w.push_byte(b',')?;
@@ -2781,7 +2915,7 @@ fn render_describe_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<
 
 fn render_rels_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let schema = load_schema(db)?;
-    let table = schema.find(cmd.table).ok_or(Error::UnknownTable)?;
+    let table = resolve_table(&schema, cmd.table)?;
     let mut w = JsonWriter::new(out);
     w.push_byte(b'{')?;
     w.push_json_string("ok")?; w.push_byte(b':')?; w.push_str("true")?; w.push_byte(b',')?;
@@ -2859,7 +2993,8 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
     if left_name.is_empty() { return Err(Error::MalformedCommand); }
     if extra.is_some() { return Err(Error::UnsupportedJoin); }
 
-    let left = schema.find(left_name).ok_or(Error::UnknownTable)?;
+    let left = resolve_table(&schema, left_name)?;
+    let left_name = left.name_str()?;
     let mut right_name_resolved: Option<&str> = None;
     let mut join_left_col: Option<&str> = None;
     let mut join_right_col: Option<&str> = None;
@@ -2867,8 +3002,9 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
 
     if let Some(right_name) = right_name_opt {
         if right_name.is_empty() { return Err(Error::MalformedCommand); }
-        let right = schema.find(right_name).ok_or(Error::UnknownTable)?;
-        right_name_resolved = Some(right.name_str()?);
+        let right = resolve_table(&schema, right_name)?;
+        let right_name = right.name_str()?;
+        right_name_resolved = Some(right_name);
         let (lj, rj) = if left_name == "users" && right_name == "posts" {
             let l = find_column_index(left, "id").ok_or(Error::UnknownColumn)?;
             let r = find_column_index(right, "user_id").ok_or(Error::UnknownColumn)?;
@@ -2886,19 +3022,25 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
     let mut filter_ok = false;
     let mut filter_desc: Option<(&str, &str, &str)> = None; // table,col,op
     if let Some(filter) = cmd.filter {
-        // resolve table
-        let target_table: &TableDef = if filter.table == left_name {
-            left
-        } else if let Some(rn) = right_name_opt {
-            if filter.table == rn {
-                schema.find(rn).ok_or(Error::UnknownTable)?
+        // resolve table among query tables
+        let (target_table, canonical_table_name) = {
+            let lmatch = left_name == filter.table || left_name.starts_with(filter.table);
+            let rmatch = match right_name_resolved { Some(rn) => rn == filter.table || rn.starts_with(filter.table), None => false };
+            let lexact = left_name == filter.table;
+            let rexact = match right_name_resolved { Some(rn) => rn == filter.table, None => false };
+            if lexact || (lmatch && !rmatch) {
+                (left, left_name)
+            } else if rexact || (rmatch && !lmatch) {
+                let rn = right_name_resolved.ok_or(Error::UnknownTable)?;
+                (resolve_table(&schema, rn)?, rn)
+            } else if lmatch && rmatch {
+                return Err(Error::AmbiguousTable);
             } else {
                 return Err(Error::UnknownTable);
             }
-        } else {
-            return Err(Error::UnknownTable);
         };
-        let _ci = find_column_index(target_table, filter.column).ok_or(Error::UnknownColumn)?;
+        let ci = resolve_column_index(target_table, filter.column)?;
+        let canonical_col = target_table.columns[ci].as_str()?;
         filter_ok = true;
         let op_name = match filter.op {
             FilterOp::StrEq => "~",
@@ -2908,11 +3050,18 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
             FilterOp::Lt => "<",
             FilterOp::Gt => ">",
         };
-        filter_desc = Some((filter.table, filter.column, op_name));
+        filter_desc = Some((canonical_table_name, canonical_col, op_name));
     }
 
     let limit = cmd.limit.unwrap_or(MAX_ROWS);
     let offset = cmd.offset;
+    let mut canonical_table_buf = [0u8; MAX_NAME_LEN];
+    let canonical_table = if let Some(rn) = right_name_resolved {
+        let n = make_join_table_name_buf(left_name, rn, &mut canonical_table_buf)?;
+        core::str::from_utf8(&canonical_table_buf[..n]).map_err(|_| Error::InvalidUtf8)?
+    } else {
+        left_name
+    };
 
     let mut w = JsonWriter::new(out);
     w.push_byte(b'{')?;
@@ -2924,7 +3073,7 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
     w.push_json_string("validate")?; w.push_str("],")?;
     w.push_json_string("planned")?; w.push_str(":{")?;
     w.push_json_string("operation")?; w.push_str(":")?; w.push_json_string("select")?; w.push_byte(b',')?;
-    w.push_json_string("table")?; w.push_str(":")?; w.push_json_string(cmd.table)?; w.push_byte(b',')?;
+    w.push_json_string("table")?; w.push_str(":")?; w.push_json_string(canonical_table)?; w.push_byte(b',')?;
     w.push_json_string("left")?; w.push_str(":")?; w.push_json_string(left.name_str()?)?; w.push_byte(b',')?;
     w.push_json_string("right")?; w.push_str(":")?;
     if let Some(rn) = right_name_resolved { w.push_json_string(rn)?; } else { w.push_str("null")?; }
@@ -2964,6 +3113,115 @@ fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usi
     Ok(w.len)
 }
 
+fn extract_field<'a>(command: &'a str, key: &str) -> Option<&'a str> {
+    for part in command.split(',') {
+        let part = part.trim();
+        if let Some(v) = part.strip_prefix(key) { return Some(v.trim()); }
+    }
+    None
+}
+
+fn render_ambiguous_table_json(db: &[u8], raw_t: &str, out: &mut [u8]) -> Result<usize, Error> {
+    let schema = load_schema(db)?;
+    // try to find ambiguous side
+    let mut prefix = raw_t;
+    for part in raw_t.split('+') {
+        let part = part.trim();
+        if resolve_table(&schema, part).is_err() { prefix = part; break; }
+    }
+    let mut cands: [&str; 16] = [""; 16];
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while i < schema.table_count {
+        let t = &schema.tables[i];
+        if t.used {
+            if let Ok(name) = t.name_str() {
+                if name.starts_with(prefix) && n < cands.len() { cands[n] = name; n += 1; }
+            }
+        }
+        i += 1;
+    }
+    render_ambiguous_error_json(out, "table", prefix, &cands[..n])
+}
+
+fn render_ambiguous_column_json(db: &[u8], command: &str, raw_f: &str, out: &mut [u8]) -> Result<usize, Error> {
+    let schema = load_schema(db)?;
+    // parse f=table.column<op>...
+    let prefix_col;
+    let mut cands: [&str; 32] = [""; 32];
+    let mut n = 0usize;
+    if let Some((tpart, rest)) = raw_f.split_once('.') {
+        // resolve table (best effort)
+        let tname = tpart.trim();
+        if let Ok(table) = resolve_table(&schema, tname) {
+            // extract column prefix (leading ident chars)
+            let bytes = rest.as_bytes();
+            let mut k = 0usize;
+            while k < bytes.len() && (bytes[k].is_ascii_alphanumeric() || bytes[k] == b'_') { k += 1; }
+            prefix_col = &rest[..k];
+            let mut i = 0usize;
+            while i < table.col_count {
+                if let Ok(name) = table.columns[i].as_str() {
+                    if name.starts_with(prefix_col) && n < cands.len() { cands[n] = name; n += 1; }
+                }
+                i += 1;
+            }
+            return render_ambiguous_error_json(out, "column", prefix_col, &cands[..n]);
+        } else {
+            // maybe table ambiguous; fall back
+            return render_ambiguous_table_json(db, extract_field(command, "t=").unwrap_or(tname), out);
+        }
+    } else {
+        prefix_col = raw_f;
+    }
+    render_ambiguous_error_json(out, "column", prefix_col, &cands[..n])
+}
+
+fn render_ambiguous_error_json(out: &mut [u8], kind: &str, prefix: &str, candidates: &[&str]) -> Result<usize, Error> {
+    let mut w = JsonWriter::new(out);
+    w.push_byte(b'{')?;
+    w.push_json_string("ok")?; w.push_str(":false,")?;
+    w.push_json_string("phase")?; w.push_str(":")?;
+    w.push_json_string(if kind=="action" { "parse" } else { "validate" })?;
+    w.push_byte(b',')?;
+    w.push_json_string("error")?; w.push_str(":")?;
+    w.push_json_string("input coercion ambiguity")?;
+    w.push_byte(b',')?;
+    w.push_json_string("kind")?; w.push_str(":")?; w.push_json_string(kind)?; w.push_byte(b',')?;
+    w.push_json_string("prefix")?; w.push_str(":")?; w.push_json_string(prefix)?; w.push_byte(b',')?;
+    w.push_json_string("candidates")?; w.push_str(":[")?;
+    let mut first = true;
+    for c in candidates { if !first { w.push_byte(b',')?; } first=false; w.push_json_string(c)?; }
+    w.push_str("],")?;
+    w.push_json_string("hint")?; w.push_str(":")?;
+    w.push_json_string("use a more specific prefix or exact name")?;
+    w.push_byte(b'}')?;
+    Ok(w.len)
+}
+
+fn render_ambiguous_action_json(command: &str, out: &mut [u8]) -> Result<usize, Error> {
+    let raw = extract_field(command, "a=").unwrap_or("select");
+    let mut cands: [&str; 16] = [""; 16];
+    let n = action_candidates(raw, &mut cands);
+    render_ambiguous_error_json(out, "action", raw, &cands[..n])
+}
+
+fn action_candidates<'a>(input: &str, out: &mut [&'a str; 16]) -> usize {
+    const ACTIONS: &[&str] = &[
+        "select","schema","describe","rels","manual","abi","check","plan","validate","hello","help"
+    ];
+    let mut n = 0usize;
+    let mut i = 0usize;
+    while i < ACTIONS.len() {
+        if ACTIONS[i].starts_with(input) && n < out.len() {
+            out[n] = ACTIONS[i];
+            n += 1;
+        }
+        i += 1;
+    }
+    n
+}
+
 /// Convenience: execute a command and render deterministic JSON into `out`.
 pub fn execute_to_json<'a>(db: &'a [u8], command: &str, out: &mut [u8]) -> Result<usize, Error> {
     let trimmed = command.trim();
@@ -2976,16 +3234,34 @@ pub fn execute_to_json<'a>(db: &'a [u8], command: &str, out: &mut [u8]) -> Resul
         "schema" => "a=schema",
         _ => command,
     };
-    let cmd = parse_command(normalized)?;
-    match cmd.action {
-        "hello" | "help" => return render_engine_manual_json(out),
-        "schema" => return render_schema_json(db, &cmd, out),
-        "describe" => return render_describe_json(db, &cmd, out),
-        "rels" => return render_rels_json(db, &cmd, out),
-        "manual" | "abi" => return render_manual_json(db, &cmd, out),
-        "check" | "plan" | "validate" => return render_check_json(db, &cmd, out),
-        _ => {}
+    let cmd = match parse_command(normalized) {
+        Ok(c) => c,
+        Err(Error::AmbiguousAction) => return render_ambiguous_action_json(normalized, out),
+        Err(e) => return Err(e),
+    };
+    let res = (|| -> Result<usize, Error> {
+        match cmd.action {
+            "hello" | "help" => return render_engine_manual_json(out),
+            "schema" => return render_schema_json(db, &cmd, out),
+            "describe" => return render_describe_json(db, &cmd, out),
+            "rels" => return render_rels_json(db, &cmd, out),
+            "manual" | "abi" => return render_manual_json(db, &cmd, out),
+            "check" | "plan" | "validate" => return render_check_json(db, &cmd, out),
+            _ => {}
+        }
+        let result = execute(db, normalized)?;
+        render_json(&result, out)
+    })();
+    match res {
+        Ok(n) => Ok(n),
+        Err(Error::AmbiguousTable) => {
+            let raw = extract_field(normalized, "t=").unwrap_or("");
+            return render_ambiguous_table_json(db, raw, out);
+        }
+        Err(Error::AmbiguousColumn) => {
+            let raw = extract_field(normalized, "f=").unwrap_or("");
+            return render_ambiguous_column_json(db, normalized, raw, out);
+        }
+        Err(e) => Err(e),
     }
-    let result = execute(db, command)?;
-    render_json(&result, out)
 }

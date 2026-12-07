@@ -561,3 +561,51 @@ fn unknown_command_is_parse_error_with_hint_in_cli() {
     assert_eq!(err, Error::MalformedCommand);
     assert_eq!(err.phase(), "parse");
 }
+
+#[test]
+fn action_prefix_resolves_unique_and_rejects_ambiguous() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+
+    // a=se -> select (unique)
+    let n = execute_to_json(&db, "t=users,a=se", &mut out).expect("a=se should resolve");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"select\""));
+    assert!(json.contains("\"row_count\":8"));
+
+    // a=sc -> schema (unique)
+    let n = execute_to_json(&db, "a=sc", &mut out).expect("a=sc should resolve");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"schema\""));
+
+    // a=s -> ambiguous (select/schema)
+    let n = execute_to_json(&db, "t=users,a=s", &mut out).expect("should return ambiguity json");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"ok\":false"));
+    assert!(json.contains("input coercion ambiguity"));
+    assert!(json.contains("\"kind\":\"action\""));
+    assert!(json.contains("\"select\""));
+    assert!(json.contains("\"schema\""));
+}
+
+#[test]
+fn table_and_join_prefixes_resolve() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+
+    // t=u -> users
+    let n = execute_to_json(&db, "t=u,a=se", &mut out).expect("t=u should resolve");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"table\":\"users\""));
+
+    // t=u+p -> users+posts
+    let n = execute_to_json(&db, "t=u+p", &mut out).expect("join prefix should resolve");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"table\":\"users+posts\""));
+    assert!(json.contains("\"row_count\":7"));
+
+    // filter table+column prefix
+    let n = execute_to_json(&db, "t=u+p,f=u.na~~ad", &mut out).expect("filter prefix should resolve");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"row_count\":2"));
+}

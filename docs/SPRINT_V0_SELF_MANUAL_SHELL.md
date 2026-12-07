@@ -83,3 +83,30 @@ sql> t=users,n=2
 sql> quit
 bye
 ```
+
+## C. Engine-side prefix shorthand (v0.4+)
+
+Docker-style unique prefix resolution is authoritative in the engine (parse/validate/execute/check), not only shell tab completion.
+
+- Rule: exact match first, then unique prefix within that field's namespace.
+- Applies to: `a=` actions, `t=` table names and join sides, `f=` table/column segments.
+- Operators/values are not guessed.
+- Ambiguous prefix => deterministic error with candidates (`"error":"input coercion ambiguity"`).
+- No match => clear error.
+- Canonical resolved names appear in results/plans.
+
+Examples:
+
+```sh
+cargo run --quiet -- tests/fixtures/happy_v0.db "t=u+p"          # -> users+posts
+cargo run --quiet -- tests/fixtures/happy_v0.db "a=se"           # -> select
+cargo run --quiet -- tests/fixtures/happy_v0.db "a=sc"           # -> schema
+cargo run --quiet -- tests/fixtures/happy_v0.db "a=s"            # ambiguity error (select/schema)
+```
+
+Make targets:
+
+```sh
+make shorthand
+make shorthand-grail
+```
