@@ -1,0 +1,17 @@
+[package]
+name = "lodalite-sql"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Deterministic, no_std, zero-dependency read-only SQLite 3 query engine (happy-path v0)"
+publish = false
+
+[workspace]
+
+[lib]
+name = "lodalite_sql"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lodalite-sql"
+path = "src/main.rs"
