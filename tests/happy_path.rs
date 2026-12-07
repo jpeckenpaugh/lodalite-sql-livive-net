@@ -461,3 +461,65 @@ fn grail_smoke_when_available() {
     assert!(json.contains("\"repo.id\""));
     assert!(json.contains("\"commit_event.repo_id\""));
 }
+
+#[test]
+fn manual_emits_db_abi() {
+    let db = fixture_db();
+    let mut out = [0u8; 128 * 1024];
+    let n = execute_to_json(&db, "a=manual", &mut out).expect("manual should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"manual\""));
+    assert!(json.contains("\"engine\""));
+    assert!(json.contains("\"capabilities\""));
+    assert!(json.contains("\"tables\""));
+    assert!(json.contains("\"users\""));
+    assert!(json.contains("\"posts\""));
+    assert!(json.contains("\"filter_ops\""));
+    assert!(json.contains("\"str_fuzzy\""));
+}
+
+#[test]
+fn check_validates_and_plans_without_scan() {
+    let db = fixture_db();
+    let mut out = [0u8; 64 * 1024];
+    let n = execute_to_json(&db, "t=users+posts,f=users.name~~ad,a=check", &mut out).expect("check should work");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"action\":\"check\""));
+    assert!(json.contains("\"valid\":true"));
+    assert!(json.contains("\"phases\":[\"parse\",\"validate\"]"));
+    assert!(json.contains("\"left\":\"users\""));
+    assert!(json.contains("\"right\":\"posts\""));
+    assert!(json.contains("\"left_col\":\"id\""));
+    assert!(json.contains("\"right_col\":\"user_id\""));
+    assert!(json.contains("\"op\":\"~~\""));
+}
+
+#[test]
+fn check_rejects_unknown_column() {
+    let db = fixture_db();
+    let err = execute(&db, "t=users,f=users.nope==1,a=check").unwrap_err();
+    assert_eq!(err, Error::UnknownColumn);
+}
+
+#[test]
+fn grail_manual_and_check_smoke_when_available() {
+    let path = "/Users/jarad/git/tmp1/grail-livive-net/build/grail.db";
+    let db = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(_) => return,
+    };
+    let mut out = [0u8; 512 * 1024];
+
+    let n = execute_to_json(&db, "a=manual", &mut out).expect("grail manual");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"repo\""));
+    assert!(json.contains("\"commit_event\""));
+    assert!(json.contains("\"foreign_keys\""));
+
+    let n = execute_to_json(&db, "t=repo+commit_event,n=2,a=check", &mut out).expect("grail check");
+    let json = std::str::from_utf8(&out[..n]).unwrap();
+    assert!(json.contains("\"valid\":true"));
+    assert!(json.contains("\"explicit_fk\""));
+    assert!(json.contains("\"left_col\":\"id\""));
+    assert!(json.contains("\"right_col\":\"repo_id\""));
+}

@@ -40,10 +40,14 @@ fn main() {
             println!("{}", s);
         }
         Err(e) => {
-            // Deterministic, simple error JSON
+            // Deterministic, simple error JSON with phase
             eprintln!("error: {}", e);
+            let phase = e.phase();
             let msg = escape_json_string(&e.to_string());
-            println!("{{\"ok\":false,\"error\":\"{}\"}}", msg);
+            println!(
+                "{{\"ok\":false,\"phase\":\"{}\",\"error\":\"{}\"}}",
+                phase, msg
+            );
             process::exit(1);
         }
     }

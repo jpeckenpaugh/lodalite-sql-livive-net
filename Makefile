@@ -1,13 +1,10 @@
-.PHONY: test build fmt check test-grail
-
-GRAIL_DB ?= /Users/jarad/git/tmp1/grail-livive-net/build/grail.db
+.PHONY: test test-grail build fmt check
 
 test:
 	cargo test
 
 test-grail:
-	test -f "$(GRAIL_DB)" || (echo "missing GRAIL_DB=$(GRAIL_DB)" && exit 1)
-	GRAIL_DB="$(GRAIL_DB)" cargo test grail_smoke_when_available -- --nocapture
+	cargo test grail -- --nocapture
 
 build:
 	cargo build

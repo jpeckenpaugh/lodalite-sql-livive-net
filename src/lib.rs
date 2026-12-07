@@ -72,6 +72,21 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn phase(&self) -> &'static str {
+        match self {
+            Error::MalformedCommand | Error::MalformedFilter | Error::UnsupportedAction => "parse",
+            Error::UnknownTable
+            | Error::UnknownColumn
+            | Error::UnsupportedJoin
+            | Error::TooManyTables
+            | Error::TooManyColumns
+            | Error::NameTooLong
+            | Error::BadSchemaSql
+            | Error::UnsupportedTableSql => "validate",
+            _ => "execute",
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             Error::InvalidMagic => "invalid SQLite magic header",
@@ -91,8 +106,8 @@ impl Error {
             Error::SchemaNotLoaded => "sqlite_schema has not been loaded",
             Error::UnknownTable => "unknown table",
             Error::UnknownColumn => "unknown column",
-            Error::UnsupportedAction => "unsupported action (only 'select' is supported)",
-            Error::MalformedCommand => "malformed command (expected t=<table>[+<table2>][,a=select][,f=<table>.<column><op><value>])",
+            Error::UnsupportedAction => "unsupported action (supported: select,schema,describe,rels,manual,check,plan,validate)",
+            Error::MalformedCommand => "malformed command (expected t=<table|left+right>[,a=<action>][,f=<table>.<col><op><value>][,n=<limit>][,o=<offset>])",
             Error::MalformedFilter => "malformed filter (expected f=<table>.<column><op><value>, ops: ~ ~~ == <> < >)",
             Error::UnsupportedJoin => "unsupported join (only two-table inner equi-join t=users+posts is supported)",
             Error::TooManyTables => "too many tables (bounded capacity exceeded)",
@@ -329,13 +344,13 @@ pub fn parse_command(input: &str) -> Result<Command<'_>, Error> {
         return Err(Error::MalformedCommand);
     }
     match action {
-        "select" | "describe" | "rels" | "schema" => {}
+        "select" | "describe" | "rels" | "schema" | "manual" | "abi" | "check" | "plan" | "validate" => {}
         _ => return Err(Error::UnsupportedAction),
     }
     let table = match table {
         Some(t) if !t.is_empty() => t,
         _ => {
-            if action == "schema" {
+            if action == "schema" || action == "manual" || action == "abi" {
                 "_schema"
             } else {
                 return Err(Error::MalformedCommand);
@@ -2450,6 +2465,122 @@ pub fn render_json(result: &QueryResult<'_>, out: &mut [u8]) -> Result<usize, Er
     Ok(w.len)
 }
 
+fn render_manual_json(db: &[u8], _cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
+    let schema = load_schema(db)?;
+    let mut w = JsonWriter::new(out);
+    w.push_byte(b'{')?;
+    w.push_json_string("ok")?; w.push_str(":true,")?;
+    w.push_json_string("action")?; w.push_str(":")?; w.push_json_string("manual")?; w.push_byte(b',')?;
+
+    w.push_json_string("engine")?; w.push_str(":{")?;
+    w.push_json_string("name")?; w.push_str(":")?; w.push_json_string("lodalite-sql")?; w.push_byte(b',')?;
+    w.push_json_string("version")?; w.push_str(":")?; w.push_json_string("0.2.0-bootstrap")?; w.push_byte(b',')?;
+    w.push_json_string("deterministic")?; w.push_str(":true,")?;
+    w.push_json_string("read_only")?; w.push_str(":true")?;
+    w.push_str("},")?;
+
+    w.push_json_string("capabilities")?; w.push_str(":{")?;
+    w.push_json_string("actions")?; w.push_str(":[")?;
+    for (i,a) in ["select","schema","describe","rels","manual","check"].iter().enumerate() {
+        if i>0 { w.push_byte(b',')?; }
+        w.push_json_string(a)?;
+    }
+    w.push_str("],")?;
+    w.push_json_string("filter_ops")?; w.push_str(":[")?;
+    // op, name, meaning
+    let ops = [
+        ("~", "str_eq", "exact string match (case-sensitive, TEXT only)"),
+        ("~~", "str_fuzzy", "ASCII case-insensitive substring match (TEXT only)"),
+        ("==", "eq", "exact value equality (NULL==NULL true; numeric cross-compare; TEXT exact)"),
+        ("<>", "neq", "not equal (NULL-aware inverse of ==)"),
+        ("<", "lt", "less than (numeric or TEXT lexicographic; NULL/incompatible => false)"),
+        (">", "gt", "greater than (numeric or TEXT lexicographic; NULL/incompatible => false)"),
+    ];
+    for (i,(op,name,meaning)) in ops.iter().enumerate() {
+        if i>0 { w.push_byte(b',')?; }
+        w.push_str("{")?;
+        w.push_json_string("op")?; w.push_str(":")?; w.push_json_string(op)?; w.push_byte(b',')?;
+        w.push_json_string("name")?; w.push_str(":")?; w.push_json_string(name)?; w.push_byte(b',')?;
+        w.push_json_string("meaning")?; w.push_str(":")?; w.push_json_string(meaning)?;
+        w.push_str("}")?;
+    }
+    w.push_str("],")?;
+    w.push_json_string("command_form")?; w.push_str(":")?;
+    w.push_json_string("t=<table|left+right>[,a=<action>][,f=<table>.<col><op><value>][,n=<limit>][,o=<offset>]")?;
+    w.push_str(",")?;
+    w.push_json_string("bounds")?; w.push_str(":{")?;
+    w.push_json_string("max_tables")?; w.push_str(":")?; w.push_usize(MAX_TABLES)?; w.push_byte(b',')?;
+    w.push_json_string("max_columns")?; w.push_str(":")?; w.push_usize(MAX_COLUMNS)?; w.push_byte(b',')?;
+    w.push_json_string("max_rows_buffer")?; w.push_str(":")?; w.push_usize(MAX_ROWS)?; w.push_byte(b',')?;
+    w.push_json_string("max_name_len")?; w.push_str(":")?; w.push_usize(MAX_NAME_LEN)?; w.push_byte(b',')?;
+    w.push_json_string("max_sql_len")?; w.push_str(":")?; w.push_usize(MAX_SQL_LEN)?; w.push_byte(b',')?;
+    w.push_json_string("max_cell_payload")?; w.push_str(":")?; w.push_usize(MAX_CELL_PAYLOAD)?; w.push_byte(b',')?;
+    w.push_json_string("max_json_out")?; w.push_str(":")?; w.push_usize(MAX_JSON_OUT)?;
+    w.push_str("},")?;
+    w.push_json_string("notes")?; w.push_str(":[")?;
+    let notes = [
+        "Read-only. No SQL parser; command contract only.",
+        "Join: explicit FK auto-resolution (unambiguous) or legacy users+posts.",
+        "Select is bounded/paged via n/o; row buffer is fixed.",
+        "Validation phases: parse -> validate(resolve against DB schema/capabilities) -> execute.",
+    ];
+    for (i,n) in notes.iter().enumerate() { if i>0 { w.push_byte(b',')?; } w.push_json_string(n)?; }
+    w.push_str("]}," )?;
+
+    // tables
+    w.push_json_string("tables")?; w.push_str(":[")?;
+    let mut first_table = true;
+    let mut ti: usize = 0;
+    while ti < schema.table_count {
+        let t = &schema.tables[ti];
+        if !t.used { ti += 1; continue; }
+        if !first_table { w.push_byte(b',')?; }
+        first_table = false;
+        w.push_str("{")?;
+        w.push_json_string("name")?; w.push_str(":")?; w.push_json_string(t.name_str()?)?; w.push_byte(b',')?;
+        w.push_json_string("rootpage")?; w.push_str(":")?; w.push_i64(t.root_page as i64)?; w.push_byte(b',')?;
+        w.push_json_string("ncols")?; w.push_str(":")?; w.push_usize(t.col_count)?; w.push_byte(b',')?;
+        w.push_json_string("columns")?; w.push_str(":[")?;
+        let mut ci: usize = 0;
+        while ci < t.col_count {
+            if ci>0 { w.push_byte(b',')?; }
+            let c = &t.columns[ci];
+            w.push_str("{")?;
+            w.push_json_string("cid")?; w.push_str(":")?; w.push_usize(ci)?; w.push_byte(b',')?;
+            w.push_json_string("name")?; w.push_str(":")?; w.push_json_string(c.as_str()?)?; w.push_byte(b',')?;
+            w.push_json_string("type")?; w.push_str(":")?; w.push_json_string(c.decl_type_str())?; w.push_byte(b',')?;
+            w.push_json_string("notnull")?; w.push_str(":")?; w.push_str(if c.notnull {"true"} else {"false"})?; w.push_byte(b',')?;
+            w.push_json_string("pk")?; w.push_str(":")?; w.push_str(if c.is_pk {"true"} else {"false"})?; w.push_byte(b',')?;
+            w.push_json_string("rowid_alias")?; w.push_str(":")?; w.push_str(if t.rowid_alias_col == Some(ci) {"true"} else {"false"})?;
+            w.push_str("}")?;
+            ci += 1;
+        }
+        w.push_str("],")?;
+        w.push_json_string("foreign_keys")?; w.push_str(":[")?;
+        let mut fi: usize = 0;
+        let mut first_fk = true;
+        while fi < t.fk_count {
+            let fk = &t.fks[fi];
+            if fk.used {
+                if !first_fk { w.push_byte(b',')?; }
+                first_fk = false;
+                w.push_str("{")?;
+                w.push_json_string("from_col")?; w.push_str(":")?; w.push_json_string(fk.from_col_str())?; w.push_byte(b',')?;
+                w.push_json_string("to_table")?; w.push_str(":")?; w.push_json_string(fk.to_table_str())?; w.push_byte(b',')?;
+                w.push_json_string("to_col")?; w.push_str(":")?; w.push_json_string(fk.to_col_str())?;
+                w.push_str("}")?;
+            }
+            fi += 1;
+        }
+        w.push_str("]")?;
+        w.push_str("}")?;
+        ti += 1;
+    }
+    w.push_str("]")?;
+    w.push_byte(b'}')?;
+    Ok(w.len)
+}
+
 fn render_schema_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
     let schema = load_schema(db)?;
     let mut w = JsonWriter::new(out);
@@ -2619,6 +2750,121 @@ fn render_rels_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usiz
     Ok(w.len)
 }
 
+fn render_check_json(db: &[u8], cmd: &Command<'_>, out: &mut [u8]) -> Result<usize, Error> {
+    // Phase 2: validate against DB schema/capabilities and produce a plan (no data scan).
+    let schema = load_schema(db)?;
+    let mut plus_parts = cmd.table.split('+');
+    let left_name = plus_parts.next().unwrap_or("").trim();
+    let right_name_opt = plus_parts.next().map(|s| s.trim());
+    let extra = plus_parts.next();
+    if left_name.is_empty() { return Err(Error::MalformedCommand); }
+    if extra.is_some() { return Err(Error::UnsupportedJoin); }
+
+    let left = schema.find(left_name).ok_or(Error::UnknownTable)?;
+    let mut right_name_resolved: Option<&str> = None;
+    let mut join_left_col: Option<&str> = None;
+    let mut join_right_col: Option<&str> = None;
+    let mut result_col_count: usize = left.col_count;
+
+    if let Some(right_name) = right_name_opt {
+        if right_name.is_empty() { return Err(Error::MalformedCommand); }
+        let right = schema.find(right_name).ok_or(Error::UnknownTable)?;
+        right_name_resolved = Some(right.name_str()?);
+        let (lj, rj) = if left_name == "users" && right_name == "posts" {
+            let l = find_column_index(left, "id").ok_or(Error::UnknownColumn)?;
+            let r = find_column_index(right, "user_id").ok_or(Error::UnknownColumn)?;
+            (l, r)
+        } else {
+            find_join_pair(&schema, left, right)?
+        };
+        join_left_col = Some(left.columns[lj].as_str()?);
+        join_right_col = Some(right.columns[rj].as_str()?);
+        result_col_count = left.col_count + right.col_count;
+        if result_col_count > MAX_COLUMNS { return Err(Error::TooManyColumns); }
+    }
+
+    // Validate filter (if present)
+    let mut filter_ok = false;
+    let mut filter_desc: Option<(&str, &str, &str)> = None; // table,col,op
+    if let Some(filter) = cmd.filter {
+        // resolve table
+        let target_table: &TableDef = if filter.table == left_name {
+            left
+        } else if let Some(rn) = right_name_opt {
+            if filter.table == rn {
+                schema.find(rn).ok_or(Error::UnknownTable)?
+            } else {
+                return Err(Error::UnknownTable);
+            }
+        } else {
+            return Err(Error::UnknownTable);
+        };
+        let _ci = find_column_index(target_table, filter.column).ok_or(Error::UnknownColumn)?;
+        filter_ok = true;
+        let op_name = match filter.op {
+            FilterOp::StrEq => "~",
+            FilterOp::StrFuzzy => "~~",
+            FilterOp::Eq => "==",
+            FilterOp::Neq => "<>",
+            FilterOp::Lt => "<",
+            FilterOp::Gt => ">",
+        };
+        filter_desc = Some((filter.table, filter.column, op_name));
+    }
+
+    let limit = cmd.limit.unwrap_or(MAX_ROWS);
+    let offset = cmd.offset;
+
+    let mut w = JsonWriter::new(out);
+    w.push_byte(b'{')?;
+    w.push_json_string("ok")?; w.push_str(":true,")?;
+    w.push_json_string("action")?; w.push_str(":")?; w.push_json_string("check")?; w.push_byte(b',')?;
+    w.push_json_string("valid")?; w.push_str(":true,")?;
+    w.push_json_string("phases")?; w.push_str(":[")?;
+    w.push_json_string("parse")?; w.push_byte(b',')?;
+    w.push_json_string("validate")?; w.push_str("],")?;
+    w.push_json_string("planned")?; w.push_str(":{")?;
+    w.push_json_string("operation")?; w.push_str(":")?; w.push_json_string("select")?; w.push_byte(b',')?;
+    w.push_json_string("table")?; w.push_str(":")?; w.push_json_string(cmd.table)?; w.push_byte(b',')?;
+    w.push_json_string("left")?; w.push_str(":")?; w.push_json_string(left.name_str()?)?; w.push_byte(b',')?;
+    w.push_json_string("right")?; w.push_str(":")?;
+    if let Some(rn) = right_name_resolved { w.push_json_string(rn)?; } else { w.push_str("null")?; }
+    w.push_byte(b',')?;
+    w.push_json_string("join")?; w.push_str(":")?;
+    if let (Some(lc), Some(rc)) = (join_left_col, join_right_col) {
+        w.push_str("{")?;
+        w.push_json_string("type")?; w.push_str(":")?; w.push_json_string("inner_equi_join")?; w.push_byte(b',')?;
+        w.push_json_string("left_col")?; w.push_str(":")?; w.push_json_string(lc)?; w.push_byte(b',')?;
+        w.push_json_string("right_col")?; w.push_str(":")?; w.push_json_string(rc)?; w.push_byte(b',')?;
+        w.push_json_string("resolution")?; w.push_str(":")?;
+        if left_name == "users" && right_name_opt == Some("posts") { w.push_json_string("legacy_natural_key")?; } else { w.push_json_string("explicit_fk")?; }
+        w.push_str("}")?;
+    } else {
+        w.push_str("null")?;
+    }
+    w.push_byte(b',')?;
+    w.push_json_string("filter")?; w.push_str(":")?;
+    if let Some((ft, fc, fo)) = filter_desc {
+        w.push_str("{")?;
+        w.push_json_string("table")?; w.push_str(":")?; w.push_json_string(ft)?; w.push_byte(b',')?;
+        w.push_json_string("column")?; w.push_str(":")?; w.push_json_string(fc)?; w.push_byte(b',')?;
+        w.push_json_string("op")?; w.push_str(":")?; w.push_json_string(fo)?; w.push_byte(b',')?;
+        w.push_json_string("supported")?; w.push_str(":true")?;
+        w.push_str("}")?;
+    } else {
+        w.push_str("null")?;
+    }
+    w.push_byte(b',')?;
+    w.push_json_string("limit")?; w.push_str(":")?; w.push_usize(limit)?; w.push_byte(b',')?;
+    w.push_json_string("offset")?; w.push_str(":")?; w.push_usize(offset)?; w.push_byte(b',')?;
+    w.push_json_string("result_columns")?; w.push_str(":")?; w.push_usize(result_col_count)?; w.push_byte(b',')?;
+    w.push_json_string("supported")?; w.push_str(":true")?;
+    let _ = filter_ok;
+    w.push_str("}")?;
+    w.push_byte(b'}')?;
+    Ok(w.len)
+}
+
 /// Convenience: execute a command and render deterministic JSON into `out`.
 pub fn execute_to_json<'a>(db: &'a [u8], command: &str, out: &mut [u8]) -> Result<usize, Error> {
     let cmd = parse_command(command)?;
@@ -2626,6 +2872,8 @@ pub fn execute_to_json<'a>(db: &'a [u8], command: &str, out: &mut [u8]) -> Resul
         "schema" => return render_schema_json(db, &cmd, out),
         "describe" => return render_describe_json(db, &cmd, out),
         "rels" => return render_rels_json(db, &cmd, out),
+        "manual" | "abi" => return render_manual_json(db, &cmd, out),
+        "check" | "plan" | "validate" => return render_check_json(db, &cmd, out),
         _ => {}
     }
     let result = execute(db, command)?;

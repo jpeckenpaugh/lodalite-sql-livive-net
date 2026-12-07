@@ -53,7 +53,13 @@ Bounded, deterministic additions (zero deps, `no_std`-friendly core, brute force
 - **Generic FK join**: `t=<left>+<right>` auto-resolves an unambiguous explicit FK relationship from schema; returns explicit error if ambiguous/none. Existing `users+posts` still works.
 - **Bigger bounded caps** for real DBs (tables/cols/sql/cell payload/output) while keeping fixed limits.
 
-See [`docs/SPRINT_V0_SCHEMA_JOIN.md`](docs/SPRINT_V0_SCHEMA_JOIN.md).
+## v0.3 sprint: bootstrap sanity-check + DB manual (ABI)
+
+- **Validation pipeline** (explicit phases): `parse` -> `validate` (resolve against DB schema/capabilities) -> `execute` (scan/emit). Errors include a `phase`.
+- **`a=check` / `a=plan` / `a=validate`**: validate an input operation against the opened DB without scanning data rows; returns a resolved plan (tables, join key/resolution, filter, limit/offset, support).
+- **`a=manual` / `a=abi`**: emit a deterministic DB-specific instruction manual (machine-readable JSON) derived from schema + engine capabilities (supported ops, filter ops, bounds, tables/columns, FKs).
+
+See [`docs/SPRINT_V0_SCHEMA_JOIN.md`](docs/SPRINT_V0_SCHEMA_JOIN.md) and [`docs/SPRINT_V0_BOOTSTRAP_MANUAL.md`](docs/SPRINT_V0_BOOTSTRAP_MANUAL.md).
 
 ## v0.1 sprint: default action, join, filters
 
