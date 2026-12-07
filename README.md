@@ -80,6 +80,16 @@ See [`docs/SPRINT_V0_JOIN_FILTER.md`](docs/SPRINT_V0_JOIN_FILTER.md) for operato
   - simple expressions (column refs, literals, comparisons, `IS NULL`, `AND`/`OR`/`NOT`, basic arithmetic)
 - Schema bootstrap: read `sqlite_schema` to discover tables and root pages.
 
+## Current command contract (implemented)
+
+- `a=schema` — list ordinary tables (`name,type,rootpage,ncols,sql_present`).
+- `t=<table>,a=describe` — column defs (`cid,name,type,notnull,pk,rowid_alias`).
+- `t=<table>,a=rels` — explicit FK relationships (`from_table,from_col,to_table,to_col,source`).
+- `t=<table>[,a=select][,n=<limit>][,o=<offset>][,f=<table>.<col><op><value>]` — bounded select.
+- `t=<left>+<right>[,a=select][,n=<limit>][,o=<offset>]` — generic inner join on an unambiguous explicit FK (brute force).
+
+Filter operators: `~` exact (case-sensitive), `~~` fuzzy contains (ASCII case-insensitive), `==`, `<>`, `<`, `>`. Default action is `select`.
+
 ## Planned architecture
 
 The core is intended to be layered, with bounds checked at each boundary:
@@ -103,9 +113,20 @@ The core is intended to be layered, with bounds checked at each boundary:
 
 - **v0 happy path:** implemented (fixture DB + `t=<table>,a=select` + deterministic JSON + tests).
 - **v0.1:** implemented (`a=select` default, `t=users+posts` bounded join, `f=<table>.<column><op><value>` filters with `~ ~~ == <> < >`).
-- **Next:** schema introspection / relationships / bounded-limit queries for real-world DBs (e.g. GRAIL), plus golden eval harness.
+- **v0.2 (in progress):** schema introspection (`a=schema`, `t=<table>,a=describe`, `t=<table>,a=rels`), bounded paging (`n=`, `o=`), and best-effort generic explicit-FK joins (e.g. `t=repo+commit_event,n=2`). Validated against GRAIL (`build/grail.db`).
+- **Next:** wider join/result capacity, streaming/larger limits, and golden eval harness.
 
-See [`docs/HAPPY_PATH.md`](docs/HAPPY_PATH.md) and [`docs/SPRINT_V0_JOIN_FILTER.md`](docs/SPRINT_V0_JOIN_FILTER.md).
+See [`docs/HAPPY_PATH.md`](docs/HAPPY_PATH.md), [`docs/SPRINT_V0_JOIN_FILTER.md`](docs/SPRINT_V0_JOIN_FILTER.md), and [`docs/SPRINT_V0_SCHEMA_JOIN.md`](docs/SPRINT_V0_SCHEMA_JOIN.md).
+
+## Testing
+
+```sh
+cd /Users/jarad/git/lodolite-livive-net/lodalite-sql-livive-net
+make test        # full suite (includes GRAIL smoke when available)
+make test-grail  # GRAIL DB smoke test only (repeatable)
+```
+
+`make test-grail` uses `GRAIL_DB=/Users/jarad/git/tmp1/grail-livive-net/build/grail.db` by default; override with `GRAIL_DB=/path/to/db make test-grail`.
 
 ## Reference
 

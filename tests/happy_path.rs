@@ -427,7 +427,9 @@ fn select_supports_limit_and_offset() {
 
 #[test]
 fn grail_smoke_when_available() {
-    let path = "/Users/jarad/git/tmp1/grail-livive-net/build/grail.db";
+    let path = std::env::var("GRAIL_DB")
+        .unwrap_or_else(|_| "/Users/jarad/git/tmp1/grail-livive-net/build/grail.db".to_string());
+    let path = path.as_str();
     let db = match std::fs::read(path) {
         Ok(b) => b,
         Err(_) => return, // not accessible in this environment

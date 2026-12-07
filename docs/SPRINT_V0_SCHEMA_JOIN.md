@@ -66,3 +66,13 @@ cargo run --quiet -- /Users/jarad/git/tmp1/grail-livive-net/build/grail.db "t=re
 # generic FK join (bounded)
 cargo run --quiet -- /Users/jarad/git/tmp1/grail-livive-net/build/grail.db "t=repo+commit_event,n=2"
 ```
+
+## Repeatable GRAIL test
+
+```sh
+cd /Users/jarad/git/lodolite-livive-net/lodalite-sql-livive-net
+make test-grail
+# or: GRAIL_DB=/path/to/grail.db make test-grail
+```
+
+This runs the `grail_smoke_when_available` integration test against the GRAIL DB (fails if the DB is missing).
