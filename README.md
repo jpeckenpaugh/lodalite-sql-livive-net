@@ -137,6 +137,7 @@ See [`docs/HAPPY_PATH.md`](docs/HAPPY_PATH.md), [`docs/SPRINT_V0_JOIN_FILTER.md`
 cd /Users/jarad/git/lodolite-livive-net/lodalite-sql-livive-net
 make test        # full suite (includes GRAIL smoke when available)
 make test-grail  # GRAIL DB smoke test only (repeatable)
+make test-shell  # non-interactive shell smoke test (piped commands)
 ```
 
 `make test-grail` uses `GRAIL_DB=/Users/jarad/git/tmp1/grail-livive-net/build/grail.db` by default; override with `GRAIL_DB=/path/to/db make test-grail`.
