@@ -1,1 +1,3 @@
 /target
+/web/wasm/target
+/web/.lodalite_sql.build.wasm

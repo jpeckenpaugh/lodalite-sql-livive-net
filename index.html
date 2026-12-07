@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>lodalite-sql · wasm demo</title>
+  <meta name="description" content="Compact lodalite-sql browser demo: Rust no_std SQLite engine in wasm32, Rust shell completion, sql.js oracle comparison." />
+  <link rel="stylesheet" href="web/style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <strong>lodalite-sql</strong>
+        <span class="muted">wasm32 demo</span>
+      </div>
+      <div class="badges">
+        <span class="pill" id="wasm-status">wasm: loading</span>
+        <span class="pill" id="db-status">db: waiting</span>
+        <span class="pill" id="meta-status">tables: —</span>
+      </div>
+    </header>
+
+    <section class="dbbar">
+      <label class="db-label" for="db-select">DB</label>
+      <select id="db-select">
+        <option value="web/samples/happy_v0.db" selected>happy_v0.db (sample)</option>
+        <option value="web/samples/grail.db">grail.db (GRAIL)</option>
+      </select>
+      <button id="db-load" type="button" class="primary small">Load</button>
+      <input id="db-file" type="file" accept=".db,.sqlite,.sqlite3,application/octet-stream" hidden />
+      <button id="db-pick" type="button" class="ghost small">Local file…</button>
+      <div class="dbbar-spacer"></div>
+      <button id="about-toggle" type="button" class="ghost small">About</button>
+    </section>
+    <div class="notice" id="db-error" hidden></div>
+
+    <section class="about" id="about-panel" hidden>
+      <div class="about-inner">
+        <div><strong>What this is:</strong> <code>lodalite-sql</code> (deterministic, <code>no_std</code>, zero-dep Rust SQLite reader) compiled to raw wasm32. JS is a thin adapter only.</div>
+        <div><strong>Rust owns:</strong> command parsing/resolution/dispatch, tab completion, DB reads, JSON results.</div>
+        <div><strong>JS owns:</strong> loading bytes, calling wasm exports, rendering table/tree/JSON, running sql.js oracle comparison.</div>
+        <div><strong>Oracle:</strong> sql.js (vendored WASM SQLite) compares supported mappings locally; unsupported mappings are labeled.</div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <section class="pane result-pane">
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class="pane-name">Result</span>
+            <span class="muted small" id="result-cmd">no command yet</span>
+          </div>
+          <div class="view-toggle" role="group" aria-label="Result view">
+            <button type="button" class="toggle-btn" data-view="table" id="view-table">Table</button>
+            <button type="button" class="toggle-btn" data-view="tree" id="view-tree">Tree</button>
+            <button type="button" class="toggle-btn" data-view="json" id="view-json">JSON</button>
+          </div>
+        </div>
+        <div class="result-meta" id="result-meta">Run a command. Default view: Table for row results, Tree for object results.</div>
+        <div class="result-body" id="result-body">
+          <div class="empty">No result yet. Try <code>a=schema</code> or <code>t=u+p</code>.</div>
+        </div>
+      </section>
+
+      <section class="pane oracle-pane">
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class="pane-name">Oracle (sql.js)</span>
+            <span class="pill small-pill" id="oracle-status">oracle: loading</span>
+          </div>
+          <button id="oracle-rerun" type="button" class="ghost small">Re-run</button>
+        </div>
+        <div class="oracle-summary" id="oracle-summary">Loads sql.js locally and compares supported command mappings.</div>
+        <div class="oracle-body" id="oracle-body">
+          <div class="empty">Oracle comparison will appear after a command runs.</div>
+        </div>
+      </section>
+    </main>
+
+    <section class="history-bar">
+      <div class="history-head">
+        <span class="muted small">History</span>
+        <button id="btn-clear" type="button" class="ghost small">Clear</button>
+      </div>
+      <div class="history-list" id="history-list" aria-label="Command history"></div>
+    </section>
+
+    <section class="cmdbar">
+      <div class="examples" id="chips">
+        <span class="muted small">Loading DB-aware shortcuts…</span>
+      </div>
+      <div class="builder" id="builder" hidden>
+        <span class="builder-label">Builder</span>
+        <code class="builder-cmd" id="builder-cmd"></code>
+        <div class="builder-actions">
+          <button id="builder-run" type="button" class="primary small">Run</button>
+          <button id="builder-use" type="button" class="ghost small">Edit</button>
+          <button id="builder-clear" type="button" class="ghost small">Clear</button>
+        </div>
+      </div>
+      <div class="candidates" id="candidates" hidden></div>
+      <div class="prompt-row">
+        <label class="prompt-label" for="cmd">sql&gt;</label>
+        <input id="cmd" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="command (Tab completes via Rust)" />
+        <button id="run" type="button" class="primary">Run</button>
+      </div>
+    </section>
+
+    <div id="action-menu" class="action-menu" hidden></div>
+
+  </div>
+
+  <script src="web/vendor/sql-wasm.js"></script>
+  <script src="web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+[package]
+name = "lodalite-sql-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Raw WASM bridge for the lodalite-sql browser demo"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+lodalite-sql = { path = "../.." }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

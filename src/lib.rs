@@ -1,6 +1,5 @@
 #![no_std]
 #![forbid(unsafe_code)]
-
 //! Deterministic, no_std, zero-dependency read-only SQLite 3 query engine (v0 happy path).
 //!
 //! Scope (happy path):
@@ -17,6 +16,10 @@
 //! - Bounded capacities (tables/columns/rows/value sizes); exceeding them is an explicit error.
 //! - Supported storage classes: NULL, INTEGER, REAL, TEXT, BLOB.
 //! - BLOB values are rendered in JSON as SQL-style hex strings: `"x'...'"` (lowercase hex).
+
+extern crate alloc;
+
+pub mod shell;
 
 pub const MAX_TABLES: usize = 16;
 pub const MAX_COLUMNS: usize = 24;
