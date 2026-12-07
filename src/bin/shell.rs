@@ -153,16 +153,21 @@ fn is_tty() -> bool {
 
 fn repl_plain(db: &[u8], _meta: &Meta) {
     let stdin = io::stdin();
-    for line in stdin.lock().lines() {
-        let line = match line { Ok(l) => l, Err(_) => break };
-        let cmd = line.trim();
+    let mut stdout = io::stdout();
+    loop {
+        print!("sql> ");
+        let _ = stdout.flush();
+        let mut line = String::new();
+        if stdin.lock().read_line(&mut line).is_err() { break; }
+        if line.is_empty() { println!(); break; }
+        let cmd = line.trim().to_string();
         if cmd.is_empty() { continue; }
-        match cmd {
+        match cmd.as_str() {
             "quit" | "exit" | ".exit" | ".quit" => { println!("bye"); break; }
             "help" | "?" => { run_and_print(db, "a=hello"); continue; }
             _ => {}
         }
-        run_and_print(db, cmd);
+        run_and_print(db, &cmd);
     }
 }
 
@@ -269,18 +274,16 @@ fn complete_filter(prefix: &str, val: &str, _seg: &str, meta: &Meta) -> Completi
         // completing table name before '.'
         let cands = prefix_matches(val, &meta.tables);
         // unique replacement should add '.'
-        let mut cands_dot: Vec<String> = cands.iter().map(|t| format!("{}.", t)).collect();
+        let cands_dot: Vec<String> = cands.iter().map(|t| format!("{}.", t)).collect();
         let replacement = if cands_dot.len() == 1 {
             Some(format!("{}f={}", prefix, cands_dot[0]))
-        } else {
+        } else if cands.len() == 1 {
             // also allow unique prefix expansion of table name itself
-            if cands.len() == 1 {
-                Some(format!("{}f={}.", prefix, cands[0]))
-            } else {
-                None
-            }
+            Some(format!("{}f={}.", prefix, cands[0]))
+        } else {
+            None
         };
-        if cands_dot.is_empty() { cands_dot = cands.clone(); }
+        let _ = cands_dot; // candidates shown are table names
         return Completion { candidates: cands, replacement };
     }
 }
@@ -311,15 +314,29 @@ struct RawMode {
 impl RawMode {
     fn enter() -> Option<Self> {
         let original = stty_get()?;
-        // raw-ish mode: no echo, no canonical, read 1 byte at a time
-        let ok = Command::new("stty")
-            .args(["-echo", "-icanon", "min", "1", "time", "0"])
-            .status()
-            .ok()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        if !ok { return None; }
-        Some(RawMode { original })
+        let variants: &[&[&str]] = &[
+            &["-echo", "-icanon", "min", "1", "time", "0"],
+            &["cbreak", "-echo", "min", "1", "time", "0"],
+            &["cbreak", "-echo"],
+            &["raw", "-echo"],
+            // macOS device flag
+            &["-f", "/dev/tty", "-echo", "-icanon", "min", "1", "time", "0"],
+            &["-f", "/dev/tty", "cbreak", "-echo"],
+            // linux device flag
+            &["-F", "/dev/tty", "-echo", "-icanon", "min", "1", "time", "0"],
+        ];
+        for args in variants {
+            let ok = Command::new("stty")
+                .args(*args)
+                .status()
+                .ok()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if ok {
+                return Some(RawMode { original });
+            }
+        }
+        None
     }
 }
 
@@ -330,16 +347,23 @@ impl Drop for RawMode {
 }
 
 fn stty_get() -> Option<String> {
-    let out = Command::new("stty").arg("-g").output().ok()?;
-    if !out.status.success() { return None; }
-    Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let variants: &[&[&str]] = &[&["-g"], &["-f", "/dev/tty", "-g"], &["-F", "/dev/tty", "-g"]];
+    for args in variants {
+        if let Ok(out) = Command::new("stty").args(*args).output() {
+            if out.status.success() {
+                let v = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !v.is_empty() { return Some(v); }
+            }
+        }
+    }
+    None
 }
 
 fn repl_raw(db: &[u8], meta: &Meta) {
     let _raw = match RawMode::enter() {
         Some(r) => r,
         None => {
-            // fallback
+            eprintln!("(tab completion unavailable: could not enable raw tty mode; using plain mode)");
             repl_plain(db, meta);
             return;
         }
@@ -482,15 +506,14 @@ fn run_and_print_raw(db: &[u8], command: &str) {
 fn extract_schema_table_names(json: &str) -> Vec<String> {
     // rows look like: ["users","table",2,3,true]
     let mut out = Vec::new();
-    let mut i = 0;
     let bytes = json.as_bytes();
     // find "rows":[
     let needle = b"\"rows\":[";
-    if let Some(pos) = find_bytes(bytes, needle) {
-        i = pos + needle.len();
+    let mut i = if let Some(pos) = find_bytes(bytes, needle) {
+        pos + needle.len()
     } else {
         return out;
-    }
+    };
     while i < bytes.len() {
         if bytes[i] == b'[' {
             // start of row: ["name",...
