@@ -1,0 +1,9 @@
+services:
+  lodalite-sql:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    volumes:
+      - ../tests/fixtures:/data:ro
+      - ../config:/config:ro
+    command: ["/data/happy_v0.db", "a=schema"]

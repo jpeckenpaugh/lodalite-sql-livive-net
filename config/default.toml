@@ -1,0 +1,7 @@
+# Default configuration for lodalite-sql
+
+[engine]
+read_only = true
+output_format = "json"
+default_action = "select"
+max_rows = 256
