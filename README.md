@@ -6,6 +6,11 @@
 
 # lodalite-sql-livive-net
 
+> **The engine now lives at [`ldlt-sql`](https://github.com/jpeckenpaugh/ldlt-sql)
+> and is published as [`ldlt-sql`](https://crates.io/crates/ldlt-sql).**
+> This repository remains the frozen browser demo and harness for
+> <https://lodalite-sql.livive.net/>. New engine work happens in `ldlt-sql`.
+
 A deterministic, `no_std`, zero-dependency Rust state machine that reads real
 SQLite 3 files and answers bounded, read-only queries. No SQLite library, no
 allocator, and no cost-based planner — just explicit phases and reproducible JSON.
